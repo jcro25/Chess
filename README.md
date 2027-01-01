@@ -1,16 +1,35 @@
-# React + Vite
+# Open Chess
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+A local-first browser chess app with guest sessions, saved local profiles, pass-and-play, and a random-move bot. Supabase accounts optionally sync player profiles, records, and finished-game PGNs.
 
-Currently, two official plugins are available:
+## Run locally
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+```sh
+npm install
+npm run dev
+```
 
-## React Compiler
+## Supabase setup
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+1. Enable Email authentication in the Supabase dashboard.
+2. Set the local Site URL to `http://localhost:5173` and allow both `http://localhost:5173/**` and `http://127.0.0.1:5173/**` as redirects.
+3. Run [`supabase/setup.sql`](./supabase/setup.sql) in the Supabase SQL Editor. It creates the profile and game tables, enables row-level security, and adds the atomic game-recording function.
+4. Create `.env.local` in the project root:
 
-## Expanding the ESLint configuration
+   ```text
+   VITE_SUPABASE_URL=your-project-url
+   VITE_SUPABASE_PUBLISHABLE_KEY=your-publishable-key
+   ```
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+   Use only the publishable key in the browser app. Never expose the database password or a `service_role` key.
+5. Restart the dev server. Sign up or log in from the app to load the cloud profile and games.
+
+Guests and locally created profiles remain in browser storage. Signed-in accounts use Supabase Auth and Postgres. The bot selects a random legal move.
+
+## Checks
+
+```sh
+npm test
+npm run lint
+npm run build
+```

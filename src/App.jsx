@@ -1,10 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Chess } from 'chess.js'
+import AuthForm from './components/AuthForm.jsx'
 import ChessBoard from './components/ChessBoard.jsx'
 import PlayerProfile from './components/PlayerProfile.jsx'
 import ProfileForm from './components/ProfileForm.jsx'
 import ProfileSwitcher from './components/ProfileSwitcher.jsx'
+import { isSupabaseConfigured, supabase } from './lib/supabase.js'
 import { createGuest } from './utils/guest.js'
+import {
+  loadCloudGames,
+  loadCloudProfile,
+  recordCloudGame,
+} from './utils/cloudStorage.js'
 import {
   createProfile,
   getActiveProfileId,
@@ -49,6 +56,7 @@ function App() {
   const [profiles, setProfiles] = useState(() => loadProfiles())
   const [player, setPlayer] = useState(initialPlayer)
   const [showProfileForm, setShowProfileForm] = useState(false)
+  const [showAuthForm, setShowAuthForm] = useState(false)
   const [game, setGame] = useState(() => new Chess())
   const [gameMode, setGameMode] = useState('bot')
   const [playerColor, setPlayerColor] = useState('w')
@@ -57,32 +65,193 @@ function App() {
   const [selectedSquare, setSelectedSquare] = useState(null)
   const [completedGame, setCompletedGame] = useState(null)
   const [recentGames, setRecentGames] = useState(() => loadCompletedGames())
+  const [session, setSession] = useState(null)
+  const [authReady, setAuthReady] = useState(!isSupabaseConfigured)
+  const [authError, setAuthError] = useState('')
+  const [loadedAccountId, setLoadedAccountId] = useState(null)
+  const [accountError, setAccountError] = useState(null)
+  const [persistenceError, setPersistenceError] = useState('')
+  const [pendingSave, setPendingSave] = useState(null)
+  const [isSaving, setIsSaving] = useState(false)
   const gamePlayer = useRef(player)
   const gameId = useRef(crypto.randomUUID())
   const recordedGameId = useRef(null)
+  const savingGameId = useRef(null)
+  const hadCloudSession = useRef(false)
+
+  useEffect(() => {
+    if (!supabase) return undefined
+
+    let active = true
+    const { data: { subscription } } = supabase.auth.onAuthStateChange(
+      (_event, nextSession) => {
+        if (active) {
+          setSession(nextSession)
+          setAuthError('')
+        }
+      },
+    )
+
+    void supabase.auth.getSession().then(({ data, error }) => {
+      if (!active) return
+      if (error) setAuthError(error.message)
+      else setSession(data.session)
+      setAuthReady(true)
+    })
+
+    return () => {
+      active = false
+      subscription.unsubscribe()
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!session || !supabase) {
+      if (hadCloudSession.current) {
+        hadCloudSession.current = false
+        const localProfiles = loadProfiles()
+        const localPlayer =
+          localProfiles.find((profile) => profile.id === getActiveProfileId()) ??
+          createGuest()
+        setProfiles(localProfiles)
+        setPlayer(localPlayer)
+        gamePlayer.current = localPlayer
+        setRecentGames(loadCompletedGames())
+      }
+      return undefined
+    }
+
+    hadCloudSession.current = true
+    let active = true
+
+    async function loadAccount() {
+      try {
+        const profile = await loadCloudProfile(supabase, session.user)
+        const cloudPlayer = {
+          id: profile.id,
+          name: profile.display_name,
+          avatar: profile.avatar,
+          color: profile.color,
+          isGuest: false,
+          isCloudUser: true,
+          stats: {
+            wins: profile.wins,
+            losses: profile.losses,
+            draws: profile.draws,
+          },
+        }
+        const games = await loadCloudGames(
+          supabase,
+          session.user.id,
+          profile.display_name,
+        )
+
+        if (!active) return
+        setPlayer(cloudPlayer)
+        gamePlayer.current = cloudPlayer
+        setRecentGames(games)
+        setLoadedAccountId(session.user.id)
+        setAccountError(null)
+        setShowAuthForm(false)
+      } catch (error) {
+        if (active) {
+          setAccountError({ userId: session.user.id, message: error.message })
+        }
+      }
+    }
+
+    void loadAccount()
+    return () => {
+      active = false
+    }
+  }, [session])
 
   const legalMoves = selectedSquare
     ? game.moves({ square: selectedSquare, verbose: true })
     : []
   const gameFinished = game.isGameOver() || completedGame !== null
+  const accountErrorMessage =
+    accountError && session && accountError.userId === session.user.id
+      ? accountError.message
+      : ''
+  const accountLoading = Boolean(
+    session &&
+    (!player.isCloudUser || loadedAccountId !== session.user.id) &&
+    !accountErrorMessage,
+  )
+  const canPlay =
+    authReady &&
+    !accountLoading &&
+    (!session || player.isCloudUser) &&
+    !pendingSave &&
+    !isSaving
 
-  const saveResult = useCallback((result, pgn, manual = false) => {
-    if (recordedGameId.current === gameId.current) return
-    recordedGameId.current = gameId.current
+  const saveResult = useCallback(async (result, pgn, manual = false) => {
+    const currentGameId = gameId.current
+    if (
+      recordedGameId.current === currentGameId ||
+      savingGameId.current === currentGameId
+    ) {
+      return
+    }
 
-    const saved = recordGameResult({
-      gameId: gameId.current,
-      player: gamePlayer.current,
-      result,
-      pgn,
-      mode: gameMode,
-      opponent: gameMode === 'bot' ? 'Chess Bot' : 'Friend',
-    })
-    if (player.id === saved.player.id) setPlayer(saved.player)
-    setProfiles(loadProfiles())
-    setRecentGames(loadCompletedGames())
+    savingGameId.current = currentGameId
+    setPersistenceError('')
     setCompletedGame({ result, pgn, manual })
-  }, [gameMode, player.id])
+    setPendingSave({ result, pgn, manual })
+    setIsSaving(true)
+
+    try {
+      if (session && supabase) {
+        const profile = await recordCloudGame(supabase, {
+          gameId: currentGameId,
+          result,
+          pgn,
+          mode: gameMode,
+          opponent: gameMode === 'bot' ? 'Chess Bot' : 'Friend',
+        })
+        const cloudPlayer = {
+          id: profile.id,
+          name: profile.display_name,
+          avatar: profile.avatar,
+          color: profile.color,
+          isGuest: false,
+          isCloudUser: true,
+          stats: {
+            wins: profile.wins,
+            losses: profile.losses,
+            draws: profile.draws,
+          },
+        }
+        if (player.id === cloudPlayer.id) setPlayer(cloudPlayer)
+        gamePlayer.current = cloudPlayer
+        setRecentGames(
+          await loadCloudGames(supabase, profile.id, profile.display_name),
+        )
+      } else {
+        const saved = recordGameResult({
+          gameId: currentGameId,
+          player: gamePlayer.current,
+          result,
+          pgn,
+          mode: gameMode,
+          opponent: gameMode === 'bot' ? 'Chess Bot' : 'Friend',
+        })
+        if (player.id === saved.player.id) setPlayer(saved.player)
+        gamePlayer.current = saved.player
+        setProfiles(loadProfiles())
+        setRecentGames(loadCompletedGames())
+      }
+
+      recordedGameId.current = currentGameId
+      setPendingSave(null)
+    } catch (error) {
+      setPersistenceError(error.message)
+    } finally {
+      savingGameId.current = null
+      setIsSaving(false)
+    }
+  }, [gameMode, player.id, session])
 
   useEffect(() => {
     if (!game.isGameOver() || recordedGameId.current === gameId.current) return
@@ -134,6 +303,53 @@ function App() {
     gamePlayer.current = nextPlayer
   }
 
+  async function handleAuthSubmit({
+    mode,
+    email,
+    password,
+    name,
+    avatar,
+    color,
+  }) {
+    if (!supabase) {
+      throw new Error('Supabase is not configured. Check the local environment file.')
+    }
+
+    if (mode === 'sign-up') {
+      const { data, error } = await supabase.auth.signUp({
+        email,
+        password,
+        options: {
+          data: {
+            display_name: name,
+            avatar,
+            color,
+          },
+          emailRedirectTo: window.location.origin,
+        },
+      })
+      if (error) throw error
+      if (!data.session) {
+        return { message: 'Check your email to confirm your account, then log in.' }
+      }
+      return { message: 'Account created.' }
+    }
+
+    const { error } = await supabase.auth.signInWithPassword({ email, password })
+    if (error) throw error
+    return { message: 'Logged in.' }
+  }
+
+  async function handleLogout() {
+    if (!supabase) {
+      setAuthError('Supabase is not configured.')
+      return
+    }
+
+    const { error } = await supabase.auth.signOut()
+    if (error) setAuthError(error.message)
+  }
+
   function handleCreateProfile(details) {
     const profile = createProfile(details)
     setProfiles(loadProfiles())
@@ -144,6 +360,7 @@ function App() {
   }
 
   function startNewGame() {
+    if (!canPlay) return
     setGame(new Chess())
     setGameMode(nextMode)
     setPlayerColor(nextColor)
@@ -155,7 +372,11 @@ function App() {
   }
 
   function handleSquareClick(square) {
-    if (gameFinished || (gameMode === 'bot' && game.turn() !== playerColor)) {
+    if (
+      !canPlay ||
+      gameFinished ||
+      (gameMode === 'bot' && game.turn() !== playerColor)
+    ) {
       return
     }
 
@@ -210,8 +431,13 @@ function App() {
         <ProfileSwitcher
           player={player}
           profiles={profiles}
+          session={session}
+          authReady={authReady}
+          authConfigured={isSupabaseConfigured}
           onSwitch={switchProfile}
           onNewProfile={() => setShowProfileForm(true)}
+          onLogin={() => setShowAuthForm(true)}
+          onLogout={handleLogout}
         />
       </header>
 
@@ -223,6 +449,14 @@ function App() {
         </div>
         <PlayerProfile player={player} />
       </section>
+
+      {authError && <p className="account-alert" role="alert">{authError}</p>}
+      {accountLoading && (
+        <p className="account-alert" role="status">Loading your cloud profile and games…</p>
+      )}
+      {accountErrorMessage && (
+        <p className="account-alert" role="alert">{accountErrorMessage}</p>
+      )}
 
       <section className="play-layout" aria-label="Chess game">
         <div className="board-panel">
@@ -243,26 +477,48 @@ function App() {
             onSquareClick={handleSquareClick}
           />
           <div className="game-actions">
-            <button className="button button-primary" onClick={startNewGame}>
+            <button
+              className="button button-primary"
+              onClick={startNewGame}
+              disabled={!canPlay}
+            >
               New game
             </button>
             <button
               className="button button-secondary"
               onClick={() => finishByAgreement('loss')}
-              disabled={gameFinished}
+              disabled={!canPlay || gameFinished}
             >
-              Resign
+              {isSaving ? 'Saving…' : 'Resign'}
             </button>
             {gameMode === 'friend' && (
               <button
                 className="button button-secondary"
                 onClick={() => finishByAgreement('draw')}
-                disabled={gameFinished}
+                disabled={!canPlay || gameFinished}
               >
                 Agree draw
               </button>
             )}
           </div>
+          {persistenceError && (
+            <p className="account-alert" role="alert">
+              Could not save the game: {persistenceError}
+              {pendingSave && (
+                <button
+                  className="button button-small"
+                  type="button"
+                  onClick={() => saveResult(
+                    pendingSave.result,
+                    pendingSave.pgn,
+                    pendingSave.manual,
+                  )}
+                >
+                  Retry save
+                </button>
+              )}
+            </p>
+          )}
         </div>
 
         <aside className="side-panel">
@@ -273,6 +529,7 @@ function App() {
               id="game-mode"
               className="field-control"
               value={nextMode}
+              disabled={!canPlay}
               onChange={(event) => setNextMode(event.target.value)}
             >
               <option value="bot">Chess Bot</option>
@@ -283,6 +540,7 @@ function App() {
               id="player-color"
               className="field-control"
               value={nextColor}
+              disabled={!canPlay}
               onChange={(event) => setNextColor(event.target.value)}
             >
               <option value="w">White</option>
@@ -322,6 +580,12 @@ function App() {
         <ProfileForm
           onCancel={() => setShowProfileForm(false)}
           onSubmit={handleCreateProfile}
+        />
+      )}
+      {showAuthForm && (
+        <AuthForm
+          onCancel={() => setShowAuthForm(false)}
+          onSubmit={handleAuthSubmit}
         />
       )}
     </main>

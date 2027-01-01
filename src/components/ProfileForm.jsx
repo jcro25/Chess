@@ -1,7 +1,5 @@
 import { useState } from 'react'
-
-const AVATARS = ['♟', '♞', '♜', '🦊', '🐼', '🐉']
-const COLORS = ['#5b7553', '#b7791f', '#3b82f6', '#a855f7', '#ef4444', '#0f766e']
+import { AVATARS, COLORS } from '../constants/profileOptions.js'
 
 function ProfileForm({ onCancel, onSubmit }) {
   const [name, setName] = useState('')
