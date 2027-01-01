@@ -1,4 +1,4 @@
-# Open Chess
+# Chess
 
 A local-first browser chess app with guest sessions, saved local profiles, pass-and-play, and a random-move bot. Supabase accounts optionally sync player profiles, records, and finished-game PGNs.
 

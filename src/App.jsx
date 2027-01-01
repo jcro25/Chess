@@ -424,9 +424,9 @@ function App() {
   return (
     <main className="app-shell">
       <header className="topbar">
-        <a className="brand" href="/" aria-label="Open Chess home">
+        <a className="brand" href="/" aria-label="Chess home">
           <span className="brand-mark" aria-hidden="true">♞</span>
-          <span>Open Chess</span>
+          <span>Chess</span>
         </a>
         <ProfileSwitcher
           player={player}

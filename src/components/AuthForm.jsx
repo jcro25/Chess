@@ -149,7 +149,7 @@ function AuthForm({ onCancel, onSubmit }) {
           </div>
         </form>
         <p className="auth-toggle">
-          {mode === 'sign-in' ? 'New to Open Chess?' : 'Already have an account?'}{' '}
+          {mode === 'sign-in' ? 'New to Chess?' : 'Already have an account?'}{' '}
           <button
             type="button"
             onClick={() => changeMode(mode === 'sign-in' ? 'sign-up' : 'sign-in')}
