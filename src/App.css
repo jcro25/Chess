@@ -63,6 +63,15 @@
   max-width: 190px;
 }
 
+.account-email {
+  max-width: 220px;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .button {
   min-height: 42px;
   padding: 0 16px;
@@ -523,6 +532,43 @@
   margin: 12px 0 0;
   color: #a23530;
   font-size: 12px;
+}
+
+.form-notice {
+  margin: 12px 0 0;
+  color: var(--green-dark);
+  font-size: 12px;
+}
+
+.auth-toggle {
+  margin: 16px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+}
+
+.auth-toggle button {
+  padding: 0;
+  border: 0;
+  color: var(--green-dark);
+  background: none;
+  font: inherit;
+  font-weight: 750;
+  cursor: pointer;
+}
+
+.account-alert {
+  margin: 0 0 14px;
+  padding: 11px 13px;
+  border: 1px solid #e8c8b8;
+  border-radius: 9px;
+  color: #893e34;
+  background: #fff2ed;
+  font-size: 12px;
+}
+
+.account-alert button {
+  margin-left: 10px;
 }
 
 .modal-actions {
